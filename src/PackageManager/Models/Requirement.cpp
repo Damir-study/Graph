@@ -1,13 +1,8 @@
-#include "../../../include/PackageManager/Domain/Requirement.hpp"
+#include "../../../include/PackageManager/Models/Requirement.hpp"
 
 #include <cctype>
-#include <sstream>
 
-namespace pm {
-
-namespace {
-
-std::string trim(const std::string& str) {
+static std::string trim(const std::string& str) {
     std::size_t start = 0;
     while (start < str.size() && std::isspace(static_cast<unsigned char>(str[start]))) {
         start++;
@@ -18,8 +13,6 @@ std::string trim(const std::string& str) {
     }
     return str.substr(start, end - start);
 }
-
-} // namespace
 
 Requirement::Requirement(std::string name, VersionOp op, Version ver)
     : package_name(std::move(name)), op(op), version(ver) {}
@@ -127,5 +120,3 @@ std::string Requirement::to_string() const {
     }
     return package_name + " " + op_str + " " + version.to_string();
 }
-
-} // namespace pm

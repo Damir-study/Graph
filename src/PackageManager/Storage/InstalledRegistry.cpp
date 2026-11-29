@@ -1,8 +1,6 @@
-#include "../../../include/PackageManager/Storage/InstalledRegistry.hpp"
+ #include "../../../include/PackageManager/Storage/InstalledRegistry.hpp"
 
 #include <sstream>
-
-namespace pm {
 
 InstalledRegistry::InstalledRegistry()
     : installed_packages(new BinaryTreeDictionaryStorage<std::string, Package>(
@@ -203,18 +201,6 @@ std::string InstalledRegistry::serialize() const {
             oss << files[f].content.size() << "\n";
             oss << files[f].content << "\n";
         }
-
-        const auto& pre = p.get_pre_install();
-        oss << pre.get_length() << "\n";
-        for (int a = 0; a < pre.get_length(); ++a) {
-            oss << pre[a] << "\n";
-        }
-
-        const auto& post = p.get_post_install();
-        oss << post.get_length() << "\n";
-        for (int a = 0; a < post.get_length(); ++a) {
-            oss << post[a] << "\n";
-        }
     }
     return oss.str();
 }
@@ -303,31 +289,9 @@ std::expected<InstalledRegistry, std::string> InstalledRegistry::deserialize(con
             p.add_file(fpath, fcontent, is_exec != 0);
         }
 
-        // pre_install
-        int pre_count = 0;
-        if (!(iss >> pre_count)) return std::unexpected("Ошибка чтения счетчика pre_install");
-        std::getline(iss, dummy);
-        for (int a = 0; a < pre_count; ++a) {
-            std::string action;
-            if (!std::getline(iss, action)) return std::unexpected("Ошибка чтения pre_install действия");
-            p.add_pre_install(action);
-        }
-
-        // post_install
-        int post_count = 0;
-        if (!(iss >> post_count)) return std::unexpected("Ошибка чтения счетчика post_install");
-        std::getline(iss, dummy);
-        for (int a = 0; a < post_count; ++a) {
-            std::string action;
-            if (!std::getline(iss, action)) return std::unexpected("Ошибка чтения post_install действия");
-            p.add_post_install(action);
-        }
-
         auto rec_res = registry.record_install(p);
         if (!rec_res) return std::unexpected(rec_res.error());
     }
 
     return registry;
 }
-
-} // namespace pm

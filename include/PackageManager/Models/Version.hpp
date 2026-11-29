@@ -6,8 +6,6 @@
 #include <iosfwd>
 #include <string>
 
-namespace pm {
-
 class Version {
 public:
     int major = 0;
@@ -25,7 +23,5 @@ public:
     auto operator<=>(const Version& other) const = default;
     bool operator==(const Version& other) const = default;
 };
-
-} // namespace pm
 
 #endif // PM_VERSION_HPP

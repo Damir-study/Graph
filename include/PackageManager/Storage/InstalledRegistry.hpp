@@ -1,7 +1,7 @@
 #ifndef PM_INSTALLED_REGISTRY_HPP
 #define PM_INSTALLED_REGISTRY_HPP
 
-#include "../Domain/Package.hpp"
+#include "../Models/Package.hpp"
 #include "../../../TreeStructures/include/Dictionary/Dictionary.hpp"
 #include "../../../TreeStructures/include/Dictionary/BinaryTreeDictionaryStorage.hpp"
 #include "../../../TreeStructures/include/BinaryTree/BalancedTree.hpp"
@@ -10,12 +10,10 @@
 #include <expected>
 #include <string>
 
-namespace pm {
-
 class InstalledRegistry {
 private:
     Dictionary<std::string, Package> installed_packages;
-    Dictionary<std::string, std::string> file_owners; // relative_path -> package_name
+    Dictionary<std::string, std::string> file_owners; 
     mutable_array_sequence<std::string> installed_names;
 
 public:
@@ -43,7 +41,5 @@ public:
     std::string serialize() const;
     static std::expected<InstalledRegistry, std::string> deserialize(const std::string& data);
 };
-
-} // namespace pm
 
 #endif // PM_INSTALLED_REGISTRY_HPP

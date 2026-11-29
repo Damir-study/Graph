@@ -1,11 +1,67 @@
+# ==========================================
+# OS & IDE
+# ==========================================
 .DS_Store
-*.o
-*.exe
-*.a
-*.dylib
-*.out
-*.pdf
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# ==========================================
+# C++ / CMake / Компиляция
+# ==========================================
 build/
 cmake-build-*/
-.vscode/
-graph_tests
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+*.o
+*.obj
+*.d
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.dSYM/
+
+# Исполняемые бинарники
+/graph_tests
+/package_manager_cli
+TreeStructures/tests
+Sequence/tests
+
+# ==========================================
+# Frontend / Node.js / Vite / Electron
+# ==========================================
+node_modules/
+dist/
+.vite/
+*.local
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# ==========================================
+# Runtime песочница, тесты и результаты бенчмарков
+# ==========================================
+sandbox_data/
+sandbox/
+test_sandbox*/
+test_pm*_sandbox/
+test_benchmark_results.csv
+*.db
+installed_registry.bin
+
+# ==========================================
+# Документация / PDF методички
+# ==========================================
+*.pdf

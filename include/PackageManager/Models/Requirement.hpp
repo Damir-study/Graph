@@ -6,8 +6,6 @@
 #include <expected>
 #include <string>
 
-namespace pm {
-
 enum class VersionOp {
     ANY,            // Любая версия (просто имя пакета)
     EQUAL,          // ==
@@ -16,6 +14,18 @@ enum class VersionOp {
     GREATER,        // >
     LESS            // <
 };
+
+inline std::string version_op_to_string(VersionOp op) {
+    switch (op) {
+        case VersionOp::EQUAL: return "==";
+        case VersionOp::GREATER_EQUAL: return ">=";
+        case VersionOp::LESS_EQUAL: return "<=";
+        case VersionOp::GREATER: return ">";
+        case VersionOp::LESS: return "<";
+        case VersionOp::ANY:
+        default: return "ANY";
+    }
+}
 
 class Requirement {
 public:
@@ -35,7 +45,5 @@ public:
 
     bool operator==(const Requirement& other) const = default;
 };
-
-} // namespace pm
 
 #endif // PM_REQUIREMENT_HPP

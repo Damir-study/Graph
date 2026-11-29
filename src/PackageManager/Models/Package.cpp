@@ -1,8 +1,6 @@
-#include "../../../include/PackageManager/Domain/Package.hpp"
+#include "../../../include/PackageManager/Models/Package.hpp"
 
 #include <cctype>
-
-namespace pm {
 
 Package::Package(std::string name, Version version, std::string description)
     : name(std::move(name)), version(version), description(std::move(description)) {}
@@ -14,8 +12,6 @@ const mutable_array_sequence<Requirement>& Package::get_dependencies() const { r
 const mutable_array_sequence<Requirement>& Package::get_conflicts() const { return conflicts; }
 const mutable_array_sequence<std::string>& Package::get_replaces() const { return replaces; }
 const mutable_array_sequence<PackageFile>& Package::get_files() const { return files; }
-const mutable_array_sequence<std::string>& Package::get_pre_install() const { return pre_install; }
-const mutable_array_sequence<std::string>& Package::get_post_install() const { return post_install; }
 
 Package& Package::add_dependency(const Requirement& req) {
     dependencies.append(req);
@@ -57,16 +53,6 @@ Package& Package::add_file(const PackageFile& file) {
 
 Package& Package::add_file(const std::string& path, const std::string& content, bool executable) {
     return add_file(PackageFile(path, content, executable));
-}
-
-Package& Package::add_pre_install(const std::string& command) {
-    pre_install.append(command);
-    return *this;
-}
-
-Package& Package::add_post_install(const std::string& command) {
-    post_install.append(command);
-    return *this;
 }
 
 std::expected<void, std::string> Package::validate_package_name(const std::string& name) {
@@ -132,5 +118,3 @@ std::string Package::to_string() const {
 bool Package::operator==(const Package& other) const {
     return name == other.name && version == other.version;
 }
-
-} // namespace pm

@@ -4,8 +4,6 @@
 #include <string>
 #include <utility>
 
-namespace pm {
-
 class PackageFile {
 public:
     std::string path;
@@ -18,7 +16,5 @@ public:
 
     bool operator==(const PackageFile& other) const = default;
 };
-
-} // namespace pm
 
 #endif // PM_PACKAGE_FILE_HPP

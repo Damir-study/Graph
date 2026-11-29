@@ -1,7 +1,5 @@
 #include "../../../include/PackageManager/Catalog/PackageCatalog.hpp"
 
-namespace pm {
-
 PackageCatalog::PackageCatalog()
     : packages(new BinaryTreeDictionaryStorage<std::string, mutable_array_sequence<Package>>(
           new BalancedTree<DictionaryPair<std::string, mutable_array_sequence<Package>>>())),
@@ -93,5 +91,3 @@ void PackageCatalog::clear() {
     package_names = mutable_array_sequence<std::string>();
     total_versions = 0;
 }
-
-} // namespace pm

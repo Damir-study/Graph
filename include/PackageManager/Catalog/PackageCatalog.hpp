@@ -1,9 +1,9 @@
 #ifndef PM_PACKAGE_CATALOG_HPP
 #define PM_PACKAGE_CATALOG_HPP
 
-#include "../Domain/Package.hpp"
-#include "../Domain/Requirement.hpp"
-#include "../Domain/Version.hpp"
+#include "../Models/Package.hpp"
+#include "../Models/Requirement.hpp"
+#include "../Models/Version.hpp"
 #include "../../../TreeStructures/include/Dictionary/Dictionary.hpp"
 #include "../../../TreeStructures/include/Dictionary/BinaryTreeDictionaryStorage.hpp"
 #include "../../../TreeStructures/include/BinaryTree/BalancedTree.hpp"
@@ -11,8 +11,6 @@
 
 #include <expected>
 #include <string>
-
-namespace pm {
 
 class PackageCatalog {
 private:
@@ -42,7 +40,5 @@ public:
 
     void clear();
 };
-
-} // namespace pm
 
 #endif // PM_PACKAGE_CATALOG_HPP

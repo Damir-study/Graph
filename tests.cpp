@@ -393,13 +393,16 @@ TEST(undirected_graph_test, get_subgraph) {
 // ТЕСТЫ ЭТАПА 2: ДОМЕННЫЕ СУЩНОСТИ И КАТАЛОГ
 // ============================================================================
 
-#include "include/PackageManager/Domain/Version.hpp"
-#include "include/PackageManager/Domain/Requirement.hpp"
-#include "include/PackageManager/Domain/Package.hpp"
+#include "include/PackageManager/Models/Version.hpp"
+#include "include/PackageManager/Models/Requirement.hpp"
+#include "include/PackageManager/Models/Package.hpp"
 #include "include/PackageManager/Catalog/PackageCatalog.hpp"
 #include "include/PackageManager/Storage/InstalledRegistry.hpp"
-
-using namespace pm;
+#include "include/PackageManager/Resolver/DependencyResolver.hpp"
+#include "include/PackageManager/Installer/PackageInstaller.hpp"
+#include "include/PackageManager/PackageManager/PackageManager.hpp"
+#include "include/PackageManager/Benchmark/BenchmarkRunner.hpp"
+#include <fstream>
 
 TEST(domain_version_test, parse_and_compare) {
     auto v1 = Version::parse("1.2.3");
@@ -452,9 +455,7 @@ TEST(domain_package_test, validation_and_builder) {
     Package p("valid-name_1", Version(1, 0, 0), "Описание");
     p.add_dependency(Requirement("libfoo", VersionOp::GREATER_EQUAL, Version(1, 0, 0)))
      .add_replaces("old-package")
-     .add_file("bin/app", "echo hello", true)
-     .add_pre_install("echo Pre")
-     .add_post_install("echo Post");
+     .add_file("bin/app", "echo hello", true);
 
     auto dep_res = p.add_dependency("libbar >= 2.0.0");
     EXPECT_TRUE(dep_res.has_value());
@@ -575,4 +576,405 @@ TEST(installed_registry_test, install_conflict_replace_and_serialize) {
     EXPECT_EQ(registry.get_count(), 0u);
     EXPECT_FALSE(registry.has_file_owner("lib/libgraphics.txt"));
 }
+
+TEST(resolver_test, linear_and_diamond_dependencies) {
+    PackageCatalog catalog;
+    InstalledRegistry registry;
+
+    // A -> B -> LibA
+    // C -> LibA
+    // App -> B и C (ромбовидная зависимость diamond)
+    Package lib_a("liba", Version(1, 0, 0));
+    Package lib_b("libb", Version(1, 0, 0));
+    lib_b.add_dependency(Requirement("liba", VersionOp::GREATER_EQUAL, Version(1, 0, 0)));
+
+    Package lib_c("libc", Version(1, 0, 0));
+    lib_c.add_dependency(Requirement("liba", VersionOp::GREATER_EQUAL, Version(1, 0, 0)));
+
+    Package app("app", Version(2, 0, 0));
+    app.add_dependency(Requirement("libb", VersionOp::GREATER_EQUAL, Version(1, 0, 0)));
+    app.add_dependency(Requirement("libc", VersionOp::GREATER_EQUAL, Version(1, 0, 0)));
+
+    catalog.add_package(lib_a);
+    catalog.add_package(lib_b);
+    catalog.add_package(lib_c);
+    catalog.add_package(app);
+
+    DependencyResolver resolver(catalog, registry);
+
+    auto plan_res = resolver.resolve_install("app");
+    ASSERT_TRUE(plan_res.has_value());
+
+    const auto& order = plan_res->install_order;
+    ASSERT_EQ(order.get_length(), 4);
+
+    // liba должна быть установлена первой (индекс 0)
+    EXPECT_EQ(order[0].get_name(), "liba");
+    // app должен быть установлен последним (индекс 3)
+    EXPECT_EQ(order[3].get_name(), "app");
+
+    // Граф зависимостей
+    auto dep_graph = resolver.build_dependency_graph(*plan_res);
+    EXPECT_EQ(dep_graph.get_vertex_count(), 4u);
+    EXPECT_TRUE(dep_graph.contains_edge("app", "libb"));
+    EXPECT_TRUE(dep_graph.contains_edge("app", "libc"));
+    EXPECT_TRUE(dep_graph.contains_edge("libb", "liba"));
+    EXPECT_TRUE(dep_graph.contains_edge("libc", "liba"));
+}
+
+TEST(resolver_test, cycle_detection) {
+    PackageCatalog catalog;
+    InstalledRegistry registry;
+
+    // pkg1 зависит от pkg2, pkg2 зависит от pkg1 (цикл)
+    Package p1("pkg1", Version(1, 0, 0));
+    p1.add_dependency(Requirement("pkg2"));
+
+    Package p2("pkg2", Version(1, 0, 0));
+    p2.add_dependency(Requirement("pkg1"));
+
+    catalog.add_package(p1);
+    catalog.add_package(p2);
+
+    DependencyResolver resolver(catalog, registry);
+    auto plan_res = resolver.resolve_install("pkg1");
+    EXPECT_FALSE(plan_res.has_value());
+}
+
+TEST(resolver_test, conflicts_and_replaces) {
+    PackageCatalog catalog;
+    InstalledRegistry registry;
+
+    // В репозитории есть mysql и mariadb, конфликтующие друг с другом
+    Package mysql("mysql", Version(8, 0, 0));
+    mysql.add_conflict(Requirement("mariadb"));
+
+    Package mariadb("mariadb", Version(10, 5, 0));
+    mariadb.add_conflict(Requirement("mysql"));
+
+    catalog.add_package(mysql);
+    catalog.add_package(mariadb);
+
+    DependencyResolver resolver(catalog, registry);
+
+    // 1. Попытка установить пакет, требующий оба конфликтующих пакета
+    Package bad_app("bad-app", Version(1, 0, 0));
+    bad_app.add_dependency(Requirement("mysql"));
+    bad_app.add_dependency(Requirement("mariadb"));
+    catalog.add_package(bad_app);
+
+    auto bad_res = resolver.resolve_install("bad-app");
+    EXPECT_FALSE(bad_res.has_value());
+
+    // 2. В системе уже установлен mariadb. Пытаемся поставить mysql -> конфликт!
+    registry.record_install(mariadb);
+    auto conflict_installed = resolver.resolve_install("mysql");
+    EXPECT_FALSE(conflict_installed.has_value());
+
+    // 3. Пакет с replaces: новый mariadb-replacement вытесняет mariadb
+    Package mariadb_rep("mariadb-replacement", Version(1, 0, 0));
+    mariadb_rep.add_replaces("mariadb");
+    catalog.add_package(mariadb_rep);
+
+    auto rep_res = resolver.resolve_install("mariadb-replacement");
+    ASSERT_TRUE(rep_res.has_value());
+    EXPECT_EQ(rep_res->remove_order.get_length(), 1);
+    EXPECT_EQ(rep_res->remove_order[0], "mariadb");
+}
+
+TEST(resolver_test, safe_removal) {
+    PackageCatalog catalog;
+    InstalledRegistry registry;
+
+    Package lib("libcore", Version(1, 0, 0));
+    Package app("myapp", Version(1, 0, 0));
+    app.add_dependency(Requirement("libcore"));
+
+    registry.record_install(lib);
+    registry.record_install(app);
+
+    DependencyResolver resolver(catalog, registry);
+
+    // Нельзя удалить libcore, так как от него зависит myapp
+    auto rem_lib = resolver.resolve_remove("libcore");
+    EXPECT_FALSE(rem_lib.has_value());
+
+    // Можно безопасно удалить myapp
+    auto rem_app = resolver.resolve_remove("myapp");
+    EXPECT_TRUE(rem_app.has_value());
+}
+
+TEST(installer_test, install_and_permissions) {
+    std::filesystem::path test_sandbox = "test_sandbox_1";
+    PackageInstaller installer(test_sandbox);
+    installer.clean_sandbox();
+
+    InstalledRegistry registry;
+
+    Package my_pkg("my-tool", Version(1, 0, 0));
+    my_pkg.add_file("bin/run.sh", "#!/bin/sh\necho ok\n", true);
+    my_pkg.add_file("etc/settings.json", "{\"debug\": true}", false);
+
+    auto res = installer.install(my_pkg, registry);
+    ASSERT_TRUE(res.has_value());
+
+    // Проверяем физическое наличие файлов
+    std::filesystem::path bin_path = test_sandbox / "bin/run.sh";
+    std::filesystem::path etc_path = test_sandbox / "etc/settings.json";
+
+    EXPECT_TRUE(std::filesystem::exists(bin_path));
+    EXPECT_TRUE(std::filesystem::exists(etc_path));
+
+    // Проверяем содержимое
+    std::ifstream in(etc_path);
+    std::string content((std::istreambuf_iterator<char>(in)), {});
+    EXPECT_EQ(content, "{\"debug\": true}");
+
+    // Проверяем права на исполнение
+    auto perms = std::filesystem::status(bin_path).permissions();
+    EXPECT_TRUE((perms & std::filesystem::perms::owner_exec) != std::filesystem::perms::none);
+
+    // Проверяем фиксацию в реестре
+    EXPECT_TRUE(registry.is_installed("my-tool"));
+    EXPECT_TRUE(registry.has_file_owner("bin/run.sh"));
+
+    // Очистка песочницы после теста
+    installer.clean_sandbox();
+    std::error_code ec;
+    std::filesystem::remove_all(test_sandbox, ec);
+}
+
+TEST(installer_test, rollback_on_collision) {
+    std::filesystem::path test_sandbox = "test_sandbox_2";
+    PackageInstaller installer(test_sandbox);
+    installer.clean_sandbox();
+
+    InstalledRegistry registry;
+
+    Package p1("pkg1", Version(1, 0, 0));
+    p1.add_file("common/file.txt", "content from pkg1", false);
+    ASSERT_TRUE(installer.install(p1, registry).has_value());
+
+    // Второй пакет пытается претендовать на тот же путь common/file.txt
+    Package p2("pkg2", Version(1, 0, 0));
+    p2.add_file("common/file.txt", "content from pkg2", false);
+
+    auto res = installer.install(p2, registry);
+    EXPECT_FALSE(res.has_value()); // Ошибка коллизии
+
+    // Проверяем, что исходный файл не был поврежден
+    std::ifstream in(test_sandbox / "common/file.txt");
+    std::string content((std::istreambuf_iterator<char>(in)), {});
+    EXPECT_EQ(content, "content from pkg1");
+
+    installer.clean_sandbox();
+    std::error_code ec;
+    std::filesystem::remove_all(test_sandbox, ec);
+}
+
+TEST(installer_test, uninstall_and_cleanup) {
+    std::filesystem::path test_sandbox = "test_sandbox_3";
+    PackageInstaller installer(test_sandbox);
+    installer.clean_sandbox();
+
+    InstalledRegistry registry;
+
+    Package p("to-delete", Version(1, 0, 0));
+    p.add_file("sub/folder/file.txt", "temp data", false);
+
+    ASSERT_TRUE(installer.install(p, registry).has_value());
+    EXPECT_TRUE(std::filesystem::exists(test_sandbox / "sub/folder/file.txt"));
+
+    // Удаляем пакет
+    auto uninst_res = installer.uninstall("to-delete", registry);
+    ASSERT_TRUE(uninst_res.has_value());
+
+    // Физический файл и пустые родительские папки должны быть удалены
+    EXPECT_FALSE(std::filesystem::exists(test_sandbox / "sub/folder/file.txt"));
+    EXPECT_FALSE(std::filesystem::exists(test_sandbox / "sub/folder"));
+    EXPECT_FALSE(std::filesystem::exists(test_sandbox / "sub"));
+
+    // Реестр должен обновиться
+    EXPECT_FALSE(registry.is_installed("to-delete"));
+    EXPECT_FALSE(registry.has_file_owner("sub/folder/file.txt"));
+
+    installer.clean_sandbox();
+    std::error_code ec;
+    std::filesystem::remove_all(test_sandbox, ec);
+}
+
+TEST(packet_manager_test, end_to_end_install_and_persistence) {
+    std::filesystem::path sandbox_path = "test_pm_sandbox";
+    std::error_code ec;
+    std::filesystem::remove_all(sandbox_path, ec);
+
+    {
+        // 1. Создаем пакетный менеджер
+        PackageManager pm(sandbox_path);
+
+        // Наполняем каталог пакетами с зависимостями
+        Package lib("mylib", Version(1, 2, 0));
+        lib.add_file("lib/mylib.a", "binary_lib_code", false);
+
+        Package app("myapp", Version(2, 0, 0));
+        app.add_dependency(Requirement("mylib", VersionOp::GREATER_EQUAL, Version(1, 0, 0)));
+        app.add_file("bin/myapp", "main_program_code", true);
+
+        pm.get_catalog().add_package(lib);
+        pm.get_catalog().add_package(app);
+
+        // 2. Устанавливаем app одной строчкой
+        auto inst_res = pm.install("myapp");
+        ASSERT_TRUE(inst_res.has_value());
+
+        // Проверяем, что и app, и mylib физически на диске
+        EXPECT_TRUE(std::filesystem::exists(sandbox_path / "bin/myapp"));
+        EXPECT_TRUE(std::filesystem::exists(sandbox_path / "lib/mylib.a"));
+
+        // Проверяем реестр
+        EXPECT_TRUE(pm.get_registry().is_installed("myapp"));
+        EXPECT_TRUE(pm.get_registry().is_installed("mylib"));
+        EXPECT_EQ(pm.get_registry().get_count(), 2u);
+    }
+
+    // 3. Создаем новый экземпляр PackageManager с тем же sandbox_path
+    // Проверяем автоматическое восстановление состояния (Persistence)
+    {
+        PackageManager reloaded_pm(sandbox_path);
+        EXPECT_TRUE(reloaded_pm.get_registry().is_installed("myapp"));
+        EXPECT_TRUE(reloaded_pm.get_registry().is_installed("mylib"));
+        EXPECT_EQ(reloaded_pm.get_registry().get_count(), 2u);
+
+        // Удаление через фасад
+        auto uninst_res = reloaded_pm.uninstall("myapp");
+        ASSERT_TRUE(uninst_res.has_value());
+        EXPECT_FALSE(reloaded_pm.get_registry().is_installed("myapp"));
+        EXPECT_FALSE(std::filesystem::exists(sandbox_path / "bin/myapp"));
+    }
+
+    std::filesystem::remove_all(sandbox_path, ec);
+}
+
+TEST(benchmark_test, synthetic_dag_and_csv_export) {
+    BenchmarkRunner runner;
+
+    // Генерируем тестовый репозиторий на 25 пакетов
+    auto catalog = BenchmarkRunner::generate_synthetic_catalog(25);
+    EXPECT_EQ(catalog.get_package_count(), 25u);
+
+    // Запускаем бенчмарк для размеров 10, 20
+    mutable_array_sequence<int> sizes;
+    sizes.append(10);
+    sizes.append(20);
+
+    const auto& results = runner.run(sizes);
+    ASSERT_EQ(results.get_length(), 2);
+
+    EXPECT_EQ(results[0].package_count, 10);
+    EXPECT_GT(results[0].edge_count, 0);
+
+    EXPECT_EQ(results[1].package_count, 20);
+    EXPECT_GT(results[1].edge_count, results[0].edge_count);
+
+    // Экспортируем в CSV файл
+    std::string csv_file = "test_benchmark_results.csv";
+    auto exp_res = runner.export_csv(csv_file);
+    ASSERT_TRUE(exp_res.has_value());
+
+    // Проверяем, что файл реально создан и не пуст
+    EXPECT_TRUE(std::filesystem::exists(csv_file));
+    std::ifstream in(csv_file);
+    std::string first_line;
+    std::getline(in, first_line);
+    EXPECT_EQ(first_line, "PackageCount,EdgeCount,CycleDetectionUs,TopologicalSortUs,ResolutionTimeUs");
+
+    std::error_code ec;
+    std::filesystem::remove(csv_file, ec);
+}
+
+TEST(packet_manager_test, cascade_removal_and_uninstall_all) {
+    std::filesystem::path sandbox_path = "test_pm_cascade_sandbox";
+    std::error_code ec;
+    std::filesystem::remove_all(sandbox_path, ec);
+
+    PackageManager pm(sandbox_path);
+
+    // Граф: app -> mid -> base; standalone -> extra
+    Package base("base", Version(1, 0, 0));
+    base.add_file("lib/base.so", "base");
+
+    Package mid("mid", Version(1, 0, 0));
+    mid.add_dependency(Requirement("base"));
+    mid.add_file("lib/mid.so", "mid");
+
+    Package app("app", Version(1, 0, 0));
+    app.add_dependency(Requirement("mid"));
+    app.add_file("bin/app", "app", true);
+
+    Package extra("extra", Version(1, 0, 0));
+    extra.add_file("lib/extra.so", "extra");
+
+    Package standalone("standalone", Version(1, 0, 0));
+    standalone.add_dependency(Requirement("extra"));
+    standalone.add_file("bin/standalone", "standalone", true);
+
+    pm.get_catalog().add_package(base);
+    pm.get_catalog().add_package(mid);
+    pm.get_catalog().add_package(app);
+    pm.get_catalog().add_package(extra);
+    pm.get_catalog().add_package(standalone);
+
+    ASSERT_TRUE(pm.install("app").has_value());
+    ASSERT_TRUE(pm.install("standalone").has_value());
+    EXPECT_EQ(pm.get_registry().get_count(), 5u);
+
+    // Обычное удаление base должно быть заблокировано
+    EXPECT_FALSE(pm.uninstall("base").has_value());
+
+    // План каскадного удаления base должен включать mid и app до base
+    auto plan_res = pm.plan_remove("base");
+    ASSERT_TRUE(plan_res.has_value());
+    EXPECT_EQ(plan_res->dependent_packages.get_length(), 2);
+    ASSERT_EQ(plan_res->remove_order.get_length(), 3);
+    EXPECT_EQ(plan_res->remove_order[0].get_name(), "app");
+    EXPECT_EQ(plan_res->remove_order[1].get_name(), "mid");
+    EXPECT_EQ(plan_res->remove_order[2].get_name(), "base");
+
+    // Каскадное удаление base удаляет app, mid, base, не трогая standalone и extra
+    auto rem_res = pm.uninstall_cascade("base", false);
+    ASSERT_TRUE(rem_res.has_value());
+    EXPECT_EQ(rem_res->get_length(), 3);
+    EXPECT_FALSE(pm.get_registry().is_installed("base"));
+    EXPECT_FALSE(pm.get_registry().is_installed("mid"));
+    EXPECT_FALSE(pm.get_registry().is_installed("app"));
+    EXPECT_FALSE(std::filesystem::exists(sandbox_path / "lib/base.so"));
+    EXPECT_FALSE(std::filesystem::exists(sandbox_path / "lib/mid.so"));
+    EXPECT_FALSE(std::filesystem::exists(sandbox_path / "bin/app"));
+
+    EXPECT_TRUE(pm.get_registry().is_installed("standalone"));
+    EXPECT_TRUE(pm.get_registry().is_installed("extra"));
+
+    // Проверка каскадного удаления с осиротевшими зависимостями (standalone -> extra)
+    auto rem_standalone = pm.uninstall_cascade("standalone", true);
+    ASSERT_TRUE(rem_standalone.has_value());
+    EXPECT_EQ(rem_standalone->get_length(), 2);
+    EXPECT_EQ(pm.get_registry().get_count(), 0u);
+    EXPECT_FALSE(std::filesystem::exists(sandbox_path / "bin/standalone"));
+    EXPECT_FALSE(std::filesystem::exists(sandbox_path / "lib/extra.so"));
+
+    // Проверка uninstall_all
+    ASSERT_TRUE(pm.install("app").has_value());
+    ASSERT_TRUE(pm.install("standalone").has_value());
+    EXPECT_EQ(pm.get_registry().get_count(), 5u);
+
+    auto all_res = pm.uninstall_all();
+    ASSERT_TRUE(all_res.has_value());
+    EXPECT_EQ(all_res->get_length(), 5);
+    EXPECT_EQ(pm.get_registry().get_count(), 0u);
+
+    std::filesystem::remove_all(sandbox_path, ec);
+}
+
+
+
 

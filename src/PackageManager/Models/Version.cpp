@@ -1,9 +1,7 @@
-#include "../../../include/PackageManager/Domain/Version.hpp"
+#include "../../../include/PackageManager/Models/Version.hpp"
 
 #include <cctype>
 #include <sstream>
-
-namespace pm {
 
 std::expected<Version, std::string> Version::parse(const std::string& str) {
     if (str.empty()) {
@@ -49,5 +47,3 @@ std::string Version::to_string() const {
     oss << major << "." << minor << "." << patch;
     return oss.str();
 }
-
-} // namespace pm
